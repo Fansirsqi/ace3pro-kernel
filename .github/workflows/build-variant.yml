@@ -1,0 +1,97 @@
+name: Build and release one Ace 3 Pro variant
+
+on:
+  workflow_call:
+    inputs:
+      kernel:
+        type: string
+        required: true
+      droidspace:
+        type: string
+        required: true
+      susfs:
+        type: string
+        required: true
+      variant:
+        type: string
+        required: true
+
+jobs:
+  compile:
+    permissions:
+      contents: read
+    runs-on: [self-hosted, linux, x64, ace3pro-kernel]
+    timeout-minutes: 180
+    outputs:
+      artifact: ${{ steps.compile.outputs.artifact }}
+      tag: ${{ steps.compile.outputs.tag }}
+    env:
+      ACE3PRO_KERNEL_ROOT: ${{ vars.ACE3PRO_KERNEL_ROOT }}
+      ACE3PRO_SUSFS_ROOT: ${{ vars.ACE3PRO_SUSFS_ROOT }}
+      KERNEL: ${{ inputs.kernel }}
+      DROIDSPACE: ${{ inputs.droidspace }}
+      SUSFS: ${{ inputs.susfs }}
+      VARIANT: ${{ inputs.variant }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compile and package
+        id: compile
+        shell: bash
+        run: |
+          tag="ace3pro-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$VARIANT"
+          if [[ $SUSFS == on ]]; then
+            export ACE3PRO_KERNEL_ROOT="${ACE3PRO_SUSFS_ROOT:-$ACE3PRO_KERNEL_ROOT}"
+            : "${ACE3PRO_KERNEL_ROOT:?Set ACE3PRO_SUSFS_ROOT to the existing SUSFS workspace}"
+            export ACE3PRO_DIST_DIR="$ACE3PRO_KERNEL_ROOT/out/ci/$tag"
+            export ACE3PRO_SOURCE_ARCHIVE=0
+          else
+            export ACE3PRO_KERNEL_ROOT="${ACE3PRO_KERNEL_ROOT:-$RUNNER_TEMP/ace3pro-kernel}"
+            export ACE3PRO_DIST_DIR="$RUNNER_TEMP/$tag"
+            export ACE3PRO_SOURCE_ARCHIVE=1
+          fi
+          bash work/kernel-matrix/build.sh \
+            --kernel "$KERNEL" --droidspace "$DROIDSPACE" --susfs "$SUSFS"
+          printf 'tag=%s\nartifact=%s\npath=%s\n' \
+            "$tag" "$tag" "$ACE3PRO_DIST_DIR/$VARIANT" >> "$GITHUB_OUTPUT"
+      - name: Upload release inputs
+        if: inputs.susfs == 'off'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.compile.outputs.artifact }}
+          path: |
+            ${{ steps.compile.outputs.path }}/AK3_*.zip
+            ${{ steps.compile.outputs.path }}/kernel.config
+            ${{ steps.compile.outputs.path }}/build-info.txt
+            ${{ steps.compile.outputs.path }}/kernel-source.tar.xz
+            ${{ steps.compile.outputs.path }}/busybox-source.tar
+            ${{ steps.compile.outputs.path }}/SHA256SUMS.txt
+            ${{ steps.compile.outputs.path }}/Image
+          if-no-files-found: error
+
+  release:
+    needs: compile
+    if: inputs.susfs == 'off'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BAKASU_MANAGER_APK_URL: ${{ vars.BAKASU_MANAGER_APK_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.compile.outputs.artifact }}
+          path: release
+      - name: Publish this build
+        env:
+          KERNEL: ${{ inputs.kernel }}
+          VARIANT: ${{ inputs.variant }}
+          TAG: ${{ needs.compile.outputs.tag }}
+        run: bash work/kernel-matrix/release.sh "$KERNEL" "$VARIANT" "$TAG" release

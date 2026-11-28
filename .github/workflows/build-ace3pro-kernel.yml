@@ -1,0 +1,62 @@
+name: Build OnePlus Ace 3 Pro kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel:
+        description: Root provider (official KernelSU or BakaSU)
+        type: choice
+        required: true
+        options: [official, bakasu, all]
+        default: official
+      droidspace:
+        description: DroidSpace
+        type: choice
+        required: true
+        options: ['off', 'on', all]
+        default: 'off'
+      susfs:
+        description: SUSFS (BakaSU only, local build output)
+        type: choice
+        required: true
+        options: ['off', 'on', all]
+        default: 'off'
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: matrix
+        name: Select build variants
+        env:
+          KERNEL: ${{ inputs.kernel }}
+          DROIDSPACE: ${{ inputs.droidspace }}
+          SUSFS: ${{ inputs.susfs }}
+        run: |
+          matrix=$(bash work/kernel-matrix/build.sh --list \
+            --kernel "$KERNEL" --droidspace "$DROIDSPACE" --susfs "$SUSFS")
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.variant }}
+    needs: select
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-variant.yml
+    with:
+      kernel: ${{ matrix.kernel }}
+      droidspace: ${{ matrix.droidspace }}
+      susfs: ${{ matrix.susfs }}
+      variant: ${{ matrix.variant }}

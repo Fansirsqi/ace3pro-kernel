@@ -1,0 +1,22 @@
+diff --git a/tools/ak3-core.sh b/tools/ak3-core.sh
+--- a/tools/ak3-core.sh
++++ b/tools/ak3-core.sh
+@@ -517,16 +517,8 @@ flash_boot() {
+     abort "New image larger than target partition. Aborting...";
+   fi;
+   blockdev --setrw $BLOCK 2>/dev/null;
+-  if [ -f "$BIN/flash_erase" -a -f "$BIN/nandwrite" ]; then
+-    flash_erase $BLOCK 0 0;
+-    nandwrite -p $BLOCK boot-new.img;
+-  elif [ "$CUSTOMDD" ]; then
+-    dd if=/dev/zero of=$BLOCK $CUSTOMDD 2>/dev/null;
+-    dd if=boot-new.img of=$BLOCK $CUSTOMDD;
+-  else
+-    cat boot-new.img /dev/zero > $BLOCK 2>/dev/null || true;
+-  fi;
+-  if [ $? != 0 ]; then
++  if ! truncate -s "$(wc -c < boot.img)" boot-new.img ||
++     ! dd if=boot-new.img of="$BLOCK" bs=1048576 conv=fsync; then
+     abort "Flashing image failed. Aborting...";
+   fi;
+ }
